@@ -1,0 +1,130 @@
+```{r load-config, incluse=FALSE}
+# Load configuration file
+source("config.R", local = knitr::knit_global())
+```
+
+```{r import-patients, cache=TRUE}
+# Import MSBase patient table
+df_patient = read.csv("data/msbase_patient_table.csv")
+
+sprintf("Number of rows in patient datatable: %d", nrow(df_patient))
+```
+
+```{r select-patients}
+# Select RRMS and SPMS patients
+df_patient$IS_NMO = as.logical(df_patient$IS_NMO)
+
+# Select CIS patients, exclude NMO patients
+df_patient_select = df_patient[(df_patient$MSCOURSE_2 != "PR" | df_patient$MSCOURSE_1 == "CIS") & df_patient$IS_NMO == "FALSE" & df_patient$MSCOURSE_1 != "RIS",]
+df_patient_select = df_patient_select[!duplicated(df_patient_select[c("PATIENT_ID")]),]
+
+sprintf("Number of relapse-onset patients: %d", nrow(unique(df_patient_select)))
+```
+
+```{r import-sc, cache=TRUE}
+# Import MRI data
+df_mri = read.csv("data/msbase_mri_table.csv")
+df_mri$EXAM_DATE = as.Date(df_mri$EXAM_DATE, format = "%d.%m.%Y")
+
+# Remove investigations in the future
+df_mri = df_mri[df_mri$EXAM_DATE < "2024-10-01",]
+
+# Extract spinal MRI investigations
+df_sc_mri = df_mri[df_mri$EXAM_TYPE == "CERVICAL_CORD" | df_mri$EXAM_TYPE == "WHOLE_SPINAL_CORD",]
+df_th_mri = df_mri[df_mri$EXAM_TYPE == "THORACIC_CORD",]
+
+# Remove investigations with insufficient data
+df_sc_mri = df_sc_mri[df_sc_mri$T2_RESULT == "NORMAL" | !is.na(df_sc_mri$T2_LESION) | !is.na(df_sc_mri$NEW_LESION),]
+df_sc_mri = df_sc_mri[df_sc_mri$T2_LESION < 31,]
+df_th_mri = df_th_mri[df_th_mri$T2_RESULT == "NORMAL" | !is.na(df_th_mri$T2_LESION) | !is.na(df_th_mri$NEW_LESION),]
+df_th_mri = df_th_mri[df_th_mri$T2_LESION < 31,]
+
+# Remove duplicate investigations
+df_sc_mri = df_sc_mri[!duplicated(df_sc_mri[c("PATIENT_ID","EXAM_DATE")]),]
+df_th_mri = df_th_mri[!duplicated(df_th_mri[c("PATIENT_ID","EXAM_DATE")]),]
+sprintf("Number of spinal cord MRIs: %d", (nrow(df_sc_mri)))
+```
+```{r match-thoracic-mri}
+# If there is a thoracic spine MRI within 3 months of a cervical one, merge results as a whole-spine MRI
+df_sc_mri <- df_sc_mri %>%
+  mutate(EXAM_DATE = as.Date(EXAM_DATE))
+
+df_th_mri <- df_th_mri %>%
+  mutate(EXAM_DATE = as.Date(EXAM_DATE))
+
+# Find closest thoracic exam within 3 months
+th_match <- df_sc_mri %>%
+  filter(EXAM_TYPE == "CERVICAL_CORD") %>%
+  select(PATIENT_ID, EXAM_DATE) %>%
+  left_join(
+    df_th_mri %>%
+      select(
+        PATIENT_ID,
+        THORACIC_EXAM_DATE = EXAM_DATE,
+        THORACIC_T2_LESION = T2_LESION
+      ),
+    by = "PATIENT_ID"
+  ) %>%
+  mutate(
+    time_diff_days = abs(as.numeric(THORACIC_EXAM_DATE - EXAM_DATE))
+  ) %>%
+  filter(time_diff_days <= 90) %>%
+  group_by(PATIENT_ID, EXAM_DATE) %>%
+  slice_min(time_diff_days, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(HAS_THORACIC = TRUE) %>%
+  select(
+    PATIENT_ID,
+    EXAM_DATE,
+    HAS_THORACIC,
+    THORACIC_EXAM_DATE,
+    THORACIC_T2_LESION
+  )
+
+# Merge back into df_sc_mri
+df_sc_mri_th <- df_sc_mri %>%
+  left_join(
+    th_match,
+    by = c("PATIENT_ID", "EXAM_DATE")
+  ) %>%
+  mutate(
+    HAS_THORACIC = if_else(is.na(HAS_THORACIC), FALSE, HAS_THORACIC)
+  )
+
+```
+
+```{r spinal-mri-selection}
+registerDoParallel(cluster)
+result = foreach(row=1:nrow(df_patient_select), .combine = rbind) %dopar% {
+     PATIENT_ID = df_patient_select[row, "PATIENT_ID"]
+     spinal_mris = df_sc_mri_th[df_sc_mri_th$PATIENT_ID == PATIENT_ID,]
+     SC_MRI_FIRST_DATE = spinal_mris[which.min(spinal_mris$EXAM_DATE), 'EXAM_DATE']
+     SC_MRI_LAST_DATE = spinal_mris[which.max(spinal_mris$EXAM_DATE), 'EXAM_DATE']
+     if(length(SC_MRI_FIRST_DATE) == 0){SC_MRI_FIRST_DATE = NA}
+     if(length(SC_MRI_LAST_DATE) == 0){SC_MRI_LAST_DATE = NA}
+     SC_MRI_COUNT = as.numeric(nrow(spinal_mris))
+     SC_MRI_FOLLOW_UP = NA
+     if(SC_MRI_COUNT > 1){
+       SC_MRI_FOLLOW_UP = abs(difftime(as.Date(SC_MRI_FIRST_DATE), as.Date(SC_MRI_LAST_DATE), units = c("days")))
+     }
+     return(cbind(PATIENT_ID, SC_MRI_FIRST_DATE, SC_MRI_LAST_DATE, SC_MRI_COUNT, SC_MRI_FOLLOW_UP))
+}
+stopImplicitCluster()
+```
+
+
+```{r save-csv}
+df_sc2 = merge(df_patient_select, data.frame(result), by="PATIENT_ID", all.x=TRUE)
+df_sc2$SC_MRI_FIRST_DATE = as.Date(as.numeric(df_sc2$SC_MRI_FIRST_DATE), origin=.Date(0))
+df_sc2$SC_MRI_LAST_DATE = as.Date(as.numeric(df_sc2$SC_MRI_LAST_DATE), origin=.Date(0))
+df_sc2$SC_MRI_COUNT = as.numeric(df_sc2$SC_MRI_COUNT)
+df_sc2$SC_MRI_FOLLOW_UP = as.numeric(df_sc2$SC_MRI_FOLLOW_UP)
+df_sc2 = drop_na(df_sc2, "PATIENT_ID")
+sprintf("%d patients without spinal cord MRI", nrow(df_sc2[is.na(df_sc2$SC_MRI_FIRST_DATE),]))
+df_sc2 = drop_na(df_sc2[!is.na(df_sc2$SC_MRI_FIRST_DATE),], "PATIENT_ID")
+
+sprintf("Number of CIS patients with at least one spinal cord MRI: %d", nrow(df_sc2))
+
+saveRDS(df_sc2, "parts/patient_table.Rda")
+saveRDS(df_sc_mri_th, "parts/spinalcord_mri_table.Rda")
+```
