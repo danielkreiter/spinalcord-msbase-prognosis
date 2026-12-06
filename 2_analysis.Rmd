@@ -1,3 +1,4 @@
+
 ```{r setup, echo=FALSE}
 library("knitr")
 options(warn=-1)
@@ -10,7 +11,7 @@ plot_colors = c("#277A80", "#BDD3A0")
 ```
 
 ```{r load-config, include=FALSE}
-source("config.R", local = knitr::knit_global())
+source("config_noIVIG.R", local = knitr::knit_global())
 ```
 
 **Loaded constants**
@@ -27,21 +28,21 @@ source("config.R", local = knitr::knit_global())
 
 ```{r load-csv, cache=TRUE}
 # Load filtered dataset
-df_2sc = readRDS("parts/patient_table.Rda") # Data of patients with at least one spinal cord MRI
-df_sc_mri = readRDS("parts/spinalcord_mri_table.Rda") # All SC MRI data
+df_2sc = readRDS("parts/patient_sc2_th.Rda") # Data of patients with at least one spinal cord MRI
+df_sc_mri = readRDS("parts/sc_all_th.Rda") # All SC MRI data
 ```
 
 ```{r load-csv-2, cache=TRUE}
 if(!file.exists("parts/df_relapse.Rda")){
   # Import relapse data
-  df_relapse = read.csv("data/msbase_relapse_table.csv")
+  df_relapse = read.csv("data/msb_relapse.csv")
   saveRDS(df_relapse, "parts/df_relapse.Rda")
 }else{
   df_relapse = readRDS("parts/df_relapse.Rda")
 }
 if(!file.exists("parts/df_treatment.Rda")){
   # Import treatment data
-  df_treatment = read.csv("data/msbase_treatment_table.csv")
+  df_treatment = read.csv("data/msb_treatment.csv")
   saveRDS(df_treatment %>% select(-VISIT_FK), "parts/df_treatment.Rda")
 }else{
   df_treatment = readRDS("parts/df_treatment.Rda")
@@ -49,7 +50,7 @@ if(!file.exists("parts/df_treatment.Rda")){
 ```
 
 ```{r filter-treatment}
-# Drop patients with possible placebos, blinded trial medication and non-registered DMTs
+# Drop patients with possible placebo's and DMT combinations
 df_treatment_select = df_treatment[(df_treatment$VISIT_ID == "MS_SPECIFIC") & (df_treatment$DMT != ""),]
 df_treatment_select$EXCLUDED = FALSE
 
@@ -91,16 +92,19 @@ df_treatment_select[str_detect(df_treatment_select$TREATMENT, stringr::regex("pl
 df_treatment_select[str_detect(df_treatment_select$TREATMENT, stringr::regex("famp|pyra", ignore_case = TRUE)) & df_treatment_select$EXCLUDED == FALSE, 'TREATMENT'] = "FAM"
 
 df_treatment_select[!((df_treatment_select$TREATMENT %in% hdmt) | (df_treatment_select$TREATMENT %in% idmt) | (df_treatment_select$TREATMENT %in% ldmt) | (df_treatment_select$TREATMENT %in% allowed)), "EXCLUDED"] = TRUE
+# table(df_treatment_select[df_treatment_select$EXCLUDED == FALSE, "TREATMENT"])
 ```
 
 ```{r screening-disallowedtreatments, include=FALSE}
+#df_sc_mri[!duplicated(df_sc_mri[c("PATIENT_ID","EXAM_DATE")]),]
+
 # Exclude patients with disallowed treatments
 df_treatment_excluded = df_treatment_select[df_treatment_select$EXCLUDED == TRUE,]
 df_treatment_excluded = df_treatment_excluded[!duplicated(df_treatment_excluded[c("PATIENT_ID")]),]
 sprintf("Number of patients to be excluded because of use of disallowed treatments: %d", nrow(df_treatment_excluded))
 
 df_sc2_treatex = df_2sc[!(df_2sc$PATIENT_ID %in% df_treatment_excluded$PATIENT_ID),]
-sprintf("Number of CIS patients, at least 1 SC-MRI, disallowed treatments excluded: %d", nrow(df_sc2_treatex))
+sprintf("Number of CIS patients, >0 SC-MRI, disallowed treatments excluded: %d", nrow(df_sc2_treatex))
 consort_n_2SCtreatex = nrow(df_sc2_treatex)
 ```
 
@@ -108,14 +112,13 @@ consort_n_2SCtreatex = nrow(df_sc2_treatex)
 ## Match brain MRI data
 # Import MRI data
 if(!file.exists("parts/df_mri_brain.Rda")){
-  df_mri = read.csv("data/msbase_mri_table.csv")
+  df_mri = read.csv("data/msb_mri.csv")
   df_mri$EXAM_DATE = as.Date(df_mri$EXAM_DATE, format = "%d.%m.%Y")
   
   # Remove investigations in the future
   df_mri = df_mri[df_mri$EXAM_DATE < "2024-10-01",]
   df_mri_brain = df_mri[df_mri$EXAM_TYPE == "BRAIN",]
   df_mri_brain[!is.na(df_mri_brain$NEW_LESION) & df_mri_brain$NEW_LESION > 1, "NEW_LESION"] = 1
-  
   # Remove investigations with insufficient data
   ## Clean up brain MRI table
   df_mri_brain = df_mri_brain[!is.na(df_mri_brain$T2_LESION) | df_mri_brain$MCDONALD_T2_PERIVENTRICULAR_LESI != "UNKNOWN",]
@@ -126,7 +129,7 @@ if(!file.exists("parts/df_mri_brain.Rda")){
 
 ## Import visit data
 if(!file.exists("parts/df_visit.Rda")){
-  df_visit = read.csv("data/msbase_visit_table.csv")
+  df_visit = read.csv("data/msb_visit.csv")
   df_visit = df_visit[!is.na(df_visit$EDSS),]
   df_visit$DATE_OF_VISIT = as.Date(df_visit$DATE_OF_VISIT, format = "%d.%m.%Y")
   df_visit_reduced = df_visit %>% select(-VISIT_FK, -DATASET_PK)
@@ -139,7 +142,7 @@ if(!file.exists("parts/df_visit.Rda")){
 ```{r merge-data}
 df_a = df_sc2_treatex # Patient table with some SC MRI data fused into it
 
-# Fuse patient table and visit table containing the EDSS scores
+# Fuse patient table and visit table with EDSS scores
 tmp_df_visit = df_visit
 colnames(tmp_df_visit) <- paste0("FIRST_EDSS_", colnames(tmp_df_visit))
 df_merge = merge(df_a, tmp_df_visit, by.x=c("PATIENT_ID"), by.y="FIRST_EDSS_PATIENT_ID")
@@ -148,17 +151,14 @@ df_merge = merge(df_a, tmp_df_visit, by.x=c("PATIENT_ID"), by.y="FIRST_EDSS_PATI
 df_merge$EDSS_INTERVAL = abs(df_merge$FIRST_EDSS_DATE_OF_VISIT - df_merge$SC_MRI_FIRST_DATE)
 df_merge <- df_merge %>% group_by(PATIENT_ID) %>%
   mutate(LAST_VISIT_DATE = max(FIRST_EDSS_DATE_OF_VISIT)) %>% ungroup()
-
-# Keep only rows where the interval between cord MRI and EDSS score is less than the EDSS_MAX_INTERVAL
+# Keep only rows where the interval between cord MRI and EDSS score is less than 90 days
 no_patients_preEDSSfilter = length(unique(df_merge$PATIENT_ID))
 df_merge_filtered = df_merge[df_merge$EDSS_INTERVAL < EDSS_MAX_INTERVAL,]
 no_patients_postEDSSfilter = length(unique(df_merge_filtered$PATIENT_ID))
 sprintf("EDSS at baseline filter: %d -> %d", no_patients_preEDSSfilter, no_patients_postEDSSfilter)
-
 # Keep only one visit per patient with the lowest time interval to the spinal cord MRI (uses dplyr package)
 df_b = df_merge_filtered %>% group_by(PATIENT_ID) %>% slice_min(order_by = EDSS_INTERVAL, with_ties = FALSE)
 
-# Determine lesion categories for brain MRIs
 tmp_df_mri_brain = df_mri_brain
 tmp_df_mri_brain$BRAIN_PRE_COUNT = as.numeric(tmp_df_mri_brain$MCDONALD_JUXTATENTORIAL_LESION) + as.numeric(tmp_df_mri_brain$MCDONALD_T2_HYPERTENSIVE_LESION) + as.numeric(tmp_df_mri_brain$MCDONALD_T2_PERIVENTRICULAR_LESI) + as.numeric(tmp_df_mri_brain$MCDONALD_INFRATENTORIAL_LESION)
 tmp_df_mri_brain <- tmp_df_mri_brain %>% mutate(BRAIN_MRI_T2_LESIONCOUNT = case_when(
@@ -174,9 +174,8 @@ tmp_df_mri_brain <- tmp_df_mri_brain %>% mutate(BRAIN_MRI_T2_LESIONCOUNT = case_
     )) %>% filter(!is.na(BRAIN_MRI_T2_LESIONCOUNT))
 colnames(tmp_df_mri_brain) <- paste0("FIRST_BRAIN_", colnames(tmp_df_mri_brain))
 df_merge = merge(df_b, tmp_df_mri_brain, by.x=c("PATIENT_ID"), by.y=c("FIRST_BRAIN_PATIENT_ID"))
-
-# Select patients where brain MRI available within BRAIN_MRI_MAX_INTERVAL
 no_patients_preBRAINfilter = length(unique(df_b$PATIENT_ID)) 
+
 df_merge$BRAIN_MRI_INTERVAL = abs(df_merge$FIRST_BRAIN_EXAM_DATE - df_merge$SC_MRI_FIRST_DATE)
 df_merge_filtered = df_merge[df_merge$BRAIN_MRI_INTERVAL < BRAIN_MRI_MAX_INTERVAL,]
 df_merge_final = df_merge_filtered %>% group_by(PATIENT_ID) %>% filter(row_number() == which.min(BRAIN_MRI_INTERVAL))
@@ -187,14 +186,14 @@ sprintf("Brain MRI at baseline filter: %d -> %d", no_patients_preBRAINfilter, no
 ```{r screening}
 df_merge_final$MSCOURSE_1_DATE = as.Date(df_merge_final$MSCOURSE_1_DATE, format = "%d.%m.%Y")
 df_merge_final$INTERVAl_SCMRI = abs(df_merge_final$SC_MRI_FIRST_DATE - df_merge_final$MSCOURSE_1_DATE)
+df_merge_final$COUNTRY_CODE = substr(df_merge_final$PATIENT_ID, start = 1, stop = 2)
 
-# Select patients with SC MRI within one year of first clinical episode
 df_cis_sc = df_merge_final[!is.na(df_merge_final$INTERVAl_SCMRI) & df_merge_final$INTERVAl_SCMRI < SC_MRI_MAX_INTERVAL,]
+consort_n_CISSCint = nrow(df_cis_sc)
 sprintf("Number of CIS patients with at least one spinal cord MRI within set interval: %d", consort_n_CISSCint)
 ```
 
 ```{r screening-followup}
-# Select patients with at least 1 year clinical follow-up
 df_cis_sc$FOLLOW_UP = as.Date(df_cis_sc$LAST_VISIT_DATE, format = "%Y-%m-%d") - as.Date(df_cis_sc$MSCOURSE_1_DATE, format = "%Y-%m-%d")
 df_cis_sc_followup_filter = df_cis_sc[df_cis_sc$FOLLOW_UP > MIN_FOLLOW_UP & df_cis_sc$FIRST_EDSS_DATE_OF_VISIT != df_cis_sc$LAST_VISIT_DATE,]
 sprintf("Number of CIS patients with at least one spinal cord MRI within set interval and >1 year follow-up: %d", nrow(df_cis_sc_followup_filter))
@@ -210,22 +209,17 @@ df_cis_sc_merge[which((is.na(df_cis_sc_merge$FIRST_SC_T2_LESION)) & (df_cis_sc_m
 # CODE FOR DATATABLE INSPECTION
 # head(df_cis_sc_merge %>% dplyr::select(PATIENT_ID, MSCOURSE_1, MSCOURSE_1_DATE, MSCOURSE_2, MSCOURSE_2_DATE, SC_MRI_FIRST_DATE, FIRST_SC_T2_LESION, SC_MRI_LAST_DATE, SC_MRI_COUNT, SC_MRI_FOLLOW_UP, FIRST_EDSS_DATE_OF_VISIT, FIRST_EDSS_EDSS, FIRST_BRAIN_EXAM_DATE, FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT), 100)
 ```
-
 ```{r}
-sprintf("Number of patients with thoracic MRI within 3 months of baseline cervical spine MRI: %d", nrow(df_cis_sc_merge[df_cis_sc_merge$FIRST_SC_HAS_THORACIC == TRUE,]))
-
-# Merge baseline cervical and thoracic MRI
+sprintf("Number of patients with thoracic MRI within 3 months: %d", nrow(df_cis_sc_merge[df_cis_sc_merge$FIRST_SC_HAS_THORACIC == TRUE,]))
 df_cis_sc_merge[df_cis_sc_merge$FIRST_SC_HAS_THORACIC == TRUE, "FIRST_SC_EXAM_TYPE"] = "WHOLE_SPINAL_CORD"
 df_cis_sc_merge[df_cis_sc_merge$FIRST_SC_HAS_THORACIC == TRUE, "FIRST_SC_T2_LESION"] = df_cis_sc_merge[df_cis_sc_merge$FIRST_SC_HAS_THORACIC == TRUE,]$FIRST_SC_T2_LESION + df_cis_sc_merge[df_cis_sc_merge$FIRST_SC_HAS_THORACIC == TRUE,]$FIRST_SC_THORACIC_T2_LESION
 ```
-# Results
 
-## Descriptive
-```{r variable-formatting, include=FALSE}
-
-# Calculate age at baseline
+```{r variable-formatting}
+# Calculate age at basline
 df_cis_sc_merge$AGE_AT_BASELINE = as.numeric(difftime(df_cis_sc_merge$FIRST_EDSS_DATE_OF_VISIT, as.Date(df_cis_sc_merge$BIRTH_DATE, format = "%d.%m.%Y")))/365.25
-
+# Format gender column
+df_cis_sc_merge[df_cis_sc_merge$GENDER == "O", "GENDER"] = "F" 
 df_cis_sc_merge$FOLLOW_UP_Y = as.numeric(df_cis_sc_merge$FOLLOW_UP/365.25)
 
 df_cis_sc_merge$HAS_SC_LESION_BASELINE = (df_cis_sc_merge$FIRST_SC_T2_LESION > 0)
@@ -243,8 +237,8 @@ df_cis_sc_merge$HAS_MULTI_SC_LESION_BASELINE_LAB <- factor(df_cis_sc_merge$HAS_M
 df_cis_sc_merge$FIRST_SYMPTOM_SPINAL_CORD = dplyr::recode(df_cis_sc_merge$FIRST_SYMPTOM_SPINAL_CORD, "true" = TRUE, "false" = FALSE)
 df_cis_sc_merge$FIRST_BRAIN_BRAIN_MRI_T2_LESIONCATLAB = dplyr::recode(df_cis_sc_merge$FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT ,'0'='0', '1'='1-2', '2'='3-8', '3'='9+')
 dplyr::recode(df_cis_sc_merge$FIRST_SC_EXAM_TYPE ,'CERVICAL_CORD'='Cervical cord only', 'WHOLE_SPINAL_CORD'='Whole spinal cord')
-```
 
+```
 
 **Number of patients per number of baseline spinal cord lesions**
 
@@ -274,13 +268,13 @@ cbind(Count = a, Percentage = round(b, 2))
 chisq.test(table(df_cis_sc_merge$FIRST_SC_T2_LESION > 0, df_cis_sc_merge$CONVERSION))
 ```
 
--   Number of patients without spinal cord symptoms as presenting symptom, but with cord lesions
+-   % of patients without spinal cord symptoms as presenting symptom, but with cord lesions\*
 
 ```{r}
 nrow(df_cis_sc_merge[df_cis_sc_merge$FIRST_SYMPTOM_SPINAL_CORD == FALSE & df_cis_sc_merge$FIRST_SC_T2_LESION > 0,]) / nrow(df_cis_sc_merge[df_cis_sc_merge$FIRST_SYMPTOM_SPINAL_CORD == FALSE,])*100
 ```
 
--   Number of patients with spinal cord symptoms as presenting symptom, but without cord lesions
+-   % of patients with spinal cord symptoms as presenting symptom, but without cord lesions\*
 
 ```{r}
 nrow(df_cis_sc_merge[df_cis_sc_merge$FIRST_SYMPTOM_SPINAL_CORD == TRUE & df_cis_sc_merge$FIRST_SC_T2_LESION == 0,]) / nrow(df_cis_sc_merge[df_cis_sc_merge$FIRST_SYMPTOM_SPINAL_CORD == TRUE,])*100
@@ -293,35 +287,35 @@ relapse_events = merge(df_relapse, df_cis_sc_merge, by="PATIENT_ID", all.y=TRUE)
 relapse_events$DATE_OF_ONSET = as.Date(relapse_events$DATE_OF_ONSET, format = "%d.%m.%Y")
 
 # Create the relapse event table
-relapse_events <- relapse_events %>% filter(as.numeric(difftime(DATE_OF_ONSET, MSCOURSE_1_DATE, units = "days")) > 14) %>%
+relapse_events <- relapse_events %>% filter(SC_MRI_FIRST_DATE < DATE_OF_ONSET) %>%
   arrange(PATIENT_ID, DATE_OF_ONSET) %>% group_by(PATIENT_ID) %>% mutate(
   # If no previous event, set start to 0, else start is the end date of the previous event for that patient
   start = case_when(
-    !is.na(lag(DATE_OF_ONSET)) ~ as.numeric(difftime(lag(DATE_OF_ONSET), MSCOURSE_1_DATE, units = "days")),
+    !is.na(lag(DATE_OF_ONSET)) ~ as.numeric(difftime(lag(DATE_OF_ONSET), SC_MRI_FIRST_DATE, units = "days")),
     .default = 0
   ),
   # end is the time between the date of relapse and baseline date. If no date of relapse, end if the last visit date with outcome FALSE
   end = case_when(
-    !is.na(DATE_OF_ONSET) ~ as.numeric(difftime(DATE_OF_ONSET, MSCOURSE_1_DATE, units = "days")),
-    .default = as.numeric(difftime(LAST_VISIT_DATE, MSCOURSE_1_DATE, units = "days"))
+    !is.na(DATE_OF_ONSET) ~ as.numeric(difftime(DATE_OF_ONSET, SC_MRI_FIRST_DATE, units = "days")),
+    .default = as.numeric(difftime(LAST_VISIT_DATE, SC_MRI_FIRST_DATE, units = "days"))
   ),
   outcome = !is.na(DATE_OF_ONSET) & (start != end)
 ) %>% mutate(
   # If no relapses, set end to last visit with outcome FALSE
   end_corrected = if_else(
-  start == end & is.na(lead(end)), as.numeric(difftime(LAST_VISIT_DATE, MSCOURSE_1_DATE, units = "days")), end)
+  start == end & is.na(lead(end)), as.numeric(difftime(LAST_VISIT_DATE, SC_MRI_FIRST_DATE, units = "days")), end)
 ) %>% 
   # Filter out invalid entries
-  filter(DATE_OF_ONSET >= MSCOURSE_1_DATE & DATE_OF_ONSET <= LAST_VISIT_DATE & end_corrected > start & start >= 0)
-relapse_events <- relapse_events[relapse_events$start != relapse_events$end_corrected,] %>%
-  mutate(start = if_else(start <= 14, 0, start))
+  filter(DATE_OF_ONSET >= SC_MRI_FIRST_DATE & DATE_OF_ONSET <= LAST_VISIT_DATE & end_corrected > start & start >= 0)
+relapse_events <- relapse_events[relapse_events$start != relapse_events$end_corrected,] 
 
-# Merge in patients for who no relapses exist in the event table, to add them with outcome 0
+# Merge in patients for no relapses exist in the event table, to add them with outcome 0
+df_cis_sc_merge$CENTER_CODE = df_cis_sc_merge$FIRST_SC_CENTER_CODE
 relapse_events <- relapse_events %>%
   bind_rows(
     df_cis_sc_merge %>%
-      anti_join(relapse_events, by = "PATIENT_ID")
-  ) %>% mutate(start = if_else(is.na(start), 0, start)) %>% mutate(outcome = if_else(is.na(end_corrected), FALSE, outcome)) %>% mutate(end_corrected = if_else(is.na(end_corrected), as.numeric(difftime(LAST_VISIT_DATE, MSCOURSE_1_DATE, units = "days")), end_corrected)) %>% drop_na(PATIENT_ID)
+      anti_join(relapse_events, by = "PATIENT_ID")  # keep only IDs not already in original
+  ) %>% mutate(start = if_else(is.na(start), 0, start)) %>% mutate(outcome = if_else(is.na(end_corrected), FALSE, outcome)) %>% mutate(end_corrected = if_else(is.na(end_corrected), as.numeric(difftime(LAST_VISIT_DATE, SC_MRI_FIRST_DATE, units = "days")), end_corrected)) %>% drop_na(PATIENT_ID)
 
 # CODE FOR DATATABLE INSPECTION
 # head(relapse_events %>% dplyr::select(PATIENT_ID, DATE_OF_ONSET, LAST_VISIT_DATE, start, end, end_corrected, outcome, MSCOURSE_1_DATE, MSCOURSE_2_DATE, SC_MRI_FIRST_DATE, FIRST_SC_T2_LESION, SC_MRI_LAST_DATE, SC_MRI_COUNT, SC_MRI_FOLLOW_UP, FIRST_EDSS_DATE_OF_VISIT, FIRST_EDSS_EDSS, FIRST_BRAIN_EXAM_DATE, FIRST_BRAIN_NEW_LESION, FIRST_BRAIN_T2_LESION), 100)
@@ -334,14 +328,13 @@ last_rows <- relapse_events %>% arrange(PATIENT_ID, start) %>%
   slice_tail(n = 1) %>%
   mutate(
     start = end_corrected,
-    end_corrected   = as.numeric(difftime(LAST_VISIT_DATE, MSCOURSE_1_DATE, units = "days")),
+    end_corrected   = as.numeric(difftime(LAST_VISIT_DATE, SC_MRI_FIRST_DATE, units = "days")),
     outcome = 0
   )
 relapse_events_withlast <- bind_rows(relapse_events, last_rows) %>%
   arrange(PATIENT_ID, start)
 relapse_events_withlast <- relapse_events_withlast[relapse_events_withlast$start != relapse_events_withlast$end_corrected,] %>% drop_na(PATIENT_ID)
 relapse_events_withlast <- relapse_events_withlast[!duplicated(relapse_events_withlast[, c("PATIENT_ID", "DATE_OF_ONSET")]),]
-
 # CODE FOR DATATABLE INSPECTION
 # head(relapse_events_withlast %>% dplyr::select(PATIENT_ID, DATE_OF_ONSET, LAST_VISIT_DATE, start, end, end_corrected, outcome, MSCOURSE_1_DATE, MSCOURSE_2_DATE, SC_MRI_FIRST_DATE, FIRST_SC_T2_LESION, SC_MRI_LAST_DATE, SC_MRI_COUNT, SC_MRI_FOLLOW_UP, FIRST_EDSS_DATE_OF_VISIT, FIRST_EDSS_EDSS, FIRST_BRAIN_EXAM_DATE, FIRST_BRAIN_NEW_LESION, FIRST_BRAIN_T2_LESION), 100)
 ```
@@ -360,6 +353,10 @@ df_incl_treatment = df_treatment_select[df_treatment_select$EXCLUDED == FALSE,]
 relapse_events_withlast <- relapse_events_withlast %>%
   arrange(PATIENT_ID, DATE_OF_ONSET) %>% group_by(PATIENT_ID) %>% mutate(
 LAG_DATE_OF_ONSET = lag(DATE_OF_ONSET))
+
+#%>% mutate(
+#  LAG_DATE_OF_ONSET = if_else(is.na(LAG_DATE_OF_ONSET), (MSCOURSE_1_DATE + end_corrected), LAG_DATE_OF_ONSET)
+#)
 
 df_relapses_treatments = merge(relapse_events_withlast %>% ungroup(), df_incl_treatment, by="PATIENT_ID", all.x = TRUE)
 df_relapses_treatments$TREATMENT = df_relapses_treatments$TREATMENT.y
@@ -387,11 +384,12 @@ df_relapses_treatments <- df_relapses_treatments %>% arrange(PATIENT_ID, DATE_OF
 
 ```
 
-```{r cumulative-treatment}
+```{r}
 # Fix overlapping same treatments
 join_contiguous <- TRUE
 gap <- if (join_contiguous) days(1) else days(0)
 
+# --- merge intervals per patient & treatment ---
 df_relapses_treatments_fused <- df_relapses_treatments %>%
   group_by(PATIENT_ID, DATE_OF_ONSET, TREATMENT) %>%
   arrange(START_DATE, .by_group = TRUE) %>%
@@ -403,23 +401,22 @@ df_relapses_treatments_fused <- df_relapses_treatments %>%
     REMOVE = if_else(lag(overlap), TRUE, FALSE, FALSE)
   ) %>% filter(!REMOVE) %>% ungroup()
 
-# Create cumulative time within treatment categories
 df_relapses_treatments_fused <- df_relapses_treatments_fused %>% group_by(PATIENT_ID, DATE_OF_ONSET) %>% mutate(
-  CUM_LDMT = ifelse(TREATMENT_CLASS == 1 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (MSCOURSE_1_DATE + end_corrected))), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, (MSCOURSE_1_DATE + end_corrected), na.rm=TRUE) - START_DATE, 0),
-  CUM_IDMT = ifelse(TREATMENT_CLASS == 2 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (MSCOURSE_1_DATE + end_corrected))), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, (MSCOURSE_1_DATE + end_corrected), na.rm=TRUE) - START_DATE, 0),
-  CUM_HDMT = ifelse(TREATMENT_CLASS == 3 & ((START_DATE < DATE_OF_ONSET)| (START_DATE < (MSCOURSE_1_DATE + end_corrected))), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, (MSCOURSE_1_DATE + end_corrected), na.rm=TRUE) - START_DATE, 0),
-  CUM_LDMT_INT = ifelse(TREATMENT_CLASS == 1 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (MSCOURSE_1_DATE + end_corrected))) & CORRECTED_END_DATE > pmax(LAG_DATE_OF_ONSET, MSCOURSE_1_DATE, na.rm=TRUE), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, na.rm=TRUE) - pmax((MSCOURSE_1_DATE + start), START_DATE), 0),
-  CUM_IDMT_INT = ifelse(TREATMENT_CLASS == 2 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (MSCOURSE_1_DATE + end_corrected))) & CORRECTED_END_DATE > pmax(LAG_DATE_OF_ONSET, MSCOURSE_1_DATE, na.rm=TRUE), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, na.rm=TRUE) - pmax((MSCOURSE_1_DATE + start), START_DATE), 0),
-  CUM_HDMT_INT = ifelse(TREATMENT_CLASS == 3 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (MSCOURSE_1_DATE + end_corrected))) & CORRECTED_END_DATE > pmax(LAG_DATE_OF_ONSET, MSCOURSE_1_DATE, na.rm=TRUE), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, na.rm=TRUE) - pmax((MSCOURSE_1_DATE + start), START_DATE), 0),
+  CUM_LDMT = ifelse(TREATMENT_CLASS == 1 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (SC_MRI_FIRST_DATE + end_corrected))), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, (SC_MRI_FIRST_DATE + end_corrected), na.rm=TRUE) - START_DATE, 0),
+  CUM_IDMT = ifelse(TREATMENT_CLASS == 2 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (SC_MRI_FIRST_DATE + end_corrected))), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, (SC_MRI_FIRST_DATE + end_corrected), na.rm=TRUE) - START_DATE, 0),
+  CUM_HDMT = ifelse(TREATMENT_CLASS == 3 & ((START_DATE < DATE_OF_ONSET)| (START_DATE < (SC_MRI_FIRST_DATE + end_corrected))), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, (SC_MRI_FIRST_DATE + end_corrected), na.rm=TRUE) - START_DATE, 0),
+  CUM_LDMT_INT = ifelse(TREATMENT_CLASS == 1 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (SC_MRI_FIRST_DATE + end_corrected))) & CORRECTED_END_DATE > pmax(LAG_DATE_OF_ONSET, SC_MRI_FIRST_DATE, na.rm=TRUE), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, na.rm=TRUE) - pmax((SC_MRI_FIRST_DATE + start), START_DATE), 0),
+  CUM_IDMT_INT = ifelse(TREATMENT_CLASS == 2 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (SC_MRI_FIRST_DATE + end_corrected))) & CORRECTED_END_DATE > pmax(LAG_DATE_OF_ONSET, SC_MRI_FIRST_DATE, na.rm=TRUE), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, na.rm=TRUE) - pmax((SC_MRI_FIRST_DATE + start), START_DATE), 0),
+  CUM_HDMT_INT = ifelse(TREATMENT_CLASS == 3 & ((START_DATE < DATE_OF_ONSET) | (START_DATE < (SC_MRI_FIRST_DATE + end_corrected))) & CORRECTED_END_DATE > pmax(LAG_DATE_OF_ONSET, SC_MRI_FIRST_DATE, na.rm=TRUE), pmin(DATE_OF_ONSET, CORRECTED_END_DATE, na.rm=TRUE) - pmax((SC_MRI_FIRST_DATE + start), START_DATE), 0),
 ) %>% mutate(
-  CUM_LDMT_INT = pmax(CUM_LDMT_INT, 0),
-  CUM_IDMT_INT = pmax(CUM_IDMT_INT, 0),
-  CUM_HDMT_INT = pmax(CUM_HDMT_INT, 0)
+  CUM_LDMT_INT = pmax(CUM_LDMT_INT, 0, na.rm = TRUE),
+  CUM_IDMT_INT = pmax(CUM_IDMT_INT, 0, na.rm = TRUE),
+  CUM_HDMT_INT = pmax(CUM_HDMT_INT, 0, na.rm = TRUE)
 )
 ```
 
-```{r collapse-cumulative-treatment-table}
-df_relapses_treatments_collapsed <- df_relapses_treatments_fused %>% dplyr::select(PATIENT_ID, LAG_DATE_OF_ONSET, DATE_OF_ONSET, start, end, end_corrected, outcome, AGE_AT_BASELINE, GENDER, FIRST_SC_T2_LESION, FIRST_SC_T2_LESIONCAT, HAS_SC_LESION_BASELINE, HAS_MULTI_SC_LESION_BASELINE, HAS_SC_LESION_BASELINE_LAB, FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT, FIRST_EDSS_EDSS, TREATMENT, CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT) %>% group_by(PATIENT_ID, DATE_OF_ONSET) %>% summarise(
+```{r}
+df_relapses_treatments_collapsed <- df_relapses_treatments_fused %>% dplyr::select(PATIENT_ID, LAG_DATE_OF_ONSET, DATE_OF_ONSET, start, end, end_corrected, outcome, AGE_AT_BASELINE, GENDER, FIRST_SC_T2_LESION, FIRST_SC_T2_LESIONCAT, HAS_SC_LESION_BASELINE, HAS_MULTI_SC_LESION_BASELINE, HAS_SC_LESION_BASELINE_LAB, FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT, FIRST_EDSS_EDSS, TREATMENT, CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT, COUNTRY_CODE, CENTER_CODE.x, SC_MRI_FIRST_DATE) %>% group_by(PATIENT_ID, DATE_OF_ONSET) %>% summarise(
   across(-c(CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT, TREATMENT), ~ dplyr::first(.x)),
   TREATMENT = paste(TREATMENT, collapse = "; "),
   across(c(CUM_LDMT, CUM_IDMT, CUM_HDMT), ~ sum(.x, na.rm=FALSE) / 365.25),
@@ -427,7 +424,6 @@ df_relapses_treatments_collapsed <- df_relapses_treatments_fused %>% dplyr::sele
   .groups = "drop"
 )
 
-# Cumulative time within treament category in proportion to time-interval
 df_relapses_treatments_collapsed = df_relapses_treatments_collapsed %>% mutate(
   PROPORTION_CUM_LDMT = CUM_LDMT / ((end_corrected - start)/365.25),
   PROPORTION_CUM_IDMT = CUM_IDMT / ((end_corrected - start)/365.25),
@@ -443,7 +439,8 @@ df_relapses_treatments_collapsed = df_relapses_treatments_collapsed %>% mutate(
 **Cox regression output for outcome relapses (spinal cord lesions as continious, dichotomized or categorical variable)**
 
 ```{r relapse-survival}
-surv_relapse_corrected <- coxph(Surv(start, end_corrected, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_relapses_treatments_collapsed, id=PATIENT_ID)
+library(splines)
+surv_relapse_corrected <- coxph(Surv(start, end_corrected, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + + strata(CENTER_CODE.x) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_relapses_treatments_collapsed, id=PATIENT_ID)
 summary(surv_relapse_corrected)
 ```
 
@@ -491,11 +488,11 @@ ggarrange(plotlist = p, ncol = 1, nrow = length(p))
 
 ```{r relapse-survival-di}
 # Dichotomized, 0 vs >=1
-surv_relapse_corrected_di <- coxph(Surv(start, end_corrected, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_relapses_treatments_collapsed, id=PATIENT_ID)
+surv_relapse_corrected_di <- coxph(Surv(start, end_corrected, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + + strata(CENTER_CODE.x) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_relapses_treatments_collapsed, id=PATIENT_ID)
 summary(surv_relapse_corrected_di)
 
 # Dichotomized 0-1 vs >1
-surv_relapse_corrected_multi <- coxph(Surv(start, end_corrected, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_relapses_treatments_collapsed, id=PATIENT_ID)
+surv_relapse_corrected_multi <- coxph(Surv(start, end_corrected, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + + strata(CENTER_CODE.x) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_relapses_treatments_collapsed, id=PATIENT_ID)
 summary(surv_relapse_corrected_multi)
 ```
 
@@ -513,6 +510,8 @@ relapse_kaplan_di <- survfit2(Surv(start / 365.25, end_corrected  / 365.25, outc
   add_confidence_interval() +
   add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
   add_risktable_strata_symbol(symbol = "\U25CF", size = 12) +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 6) +
   labs(title = "Cumhaz for relapses", subtitle = "stratified by presence vs absence of SC lesions")+
@@ -535,6 +534,8 @@ relapse_kaplan_multi <- survfit2(Surv(start  / 365.25, end_corrected  / 365.25, 
   add_confidence_interval() +
   add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
   add_risktable_strata_symbol(symbol = "\U25CF", size = 12) +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 6) +
   labs(title = "Cumhaz for relapses", subtitle = "stratified by 0-1 vs >1 SC lesions") +
@@ -552,8 +553,6 @@ relapse_kaplan_multi
 ```
 
 ## Outcome: confirmed disability progression
-
-*In the study the MSoutcome-package CDP/PIRA/RAW (see the analyses at the end) event definitions are used and not the definitions below. However, since some of the intermediary calculated variables/dataframes are needed for other analysis, the code is still here.*
 
 ```{r cdp-event-table-1}
 
@@ -681,7 +680,7 @@ confirmed_progression_event_table[is.na(confirmed_progression_event_table$RELAPS
 confirmed_progression_event_table$PIRA = confirmed_progression_event_table$outcome & !confirmed_progression_event_table$RELAPSE_WITHIN_90 & !confirmed_progression_event_table$RELAPSE_WITHIN_180_CONFIRM
 
 # CODE FOR DATATABLE INSPECTION
-# head(confirmed_progression_event_table[confirmed_progression_event_table$outcome == 1,] %>% dplyr::select(PATIENT_ID, DATE_OF_VISIT, start, end, EDSS, relapse_dates, time_since_relapse, confirm_date, RELAPSE_WITHIN_90, RELAPSE_WITHIN_180_CONFIRM), 100)
+head(confirmed_progression_event_table[confirmed_progression_event_table$outcome == 1,] %>% dplyr::select(PATIENT_ID, DATE_OF_VISIT, start, end, EDSS, relapse_dates, time_since_relapse, confirm_date, RELAPSE_WITHIN_90, RELAPSE_WITHIN_180_CONFIRM), 100)
 ```
 
 ```{r merge-patient-cdpevents}
@@ -689,18 +688,28 @@ confirmed_progression_event_table$AGE = as.numeric(difftime(confirmed_progressio
 confirmed_progression_event_table$AGE_TIME = confirmed_progression_event_table$AGE * confirmed_progression_event_table$start
 ```
 
+<!--*Median follow-up time in year*-->
+
+```{r, include=FALSE}
+a <- confirmed_progression_event_table %>% group_by(PATIENT_ID) %>% slice_max(order_by = end, n = 1, with_ties = FALSE)
+median(a$end/365.25)
+```
+
+```{r, include=FALSE}
+mean(a$end/365.25)
+```
+
 **Percentages of patients with/without cord lesions that had confirmed disability progression at follow-up**
 
 ```{r cdp-perc}
-patient_outcome_lesion <- confirmed_progression_event_table %>% group_by(PATIENT_ID) %>% slice_max(order_by = outcome, n = 1, with_ties = FALSE) %>% ungroup() 
-
+patient_outcome_lesion <- confirmed_progression_event_table %>% group_by(PATIENT_ID) %>% slice_max(order_by = outcome, n = 1, with_ties = FALSE) %>% ungroup() #[confirmed_progression_event_table$end < 5*365,]
 table(patient_outcome_lesion$HAS_SC_LESION_BASELINE, patient_outcome_lesion$outcome, dnn=c("SC LESION", "OUTCOME")) / rbind(c(nrow(patient_outcome_lesion[patient_outcome_lesion$HAS_SC_LESION_BASELINE == FALSE,]), nrow(patient_outcome_lesion[patient_outcome_lesion$HAS_SC_LESION_BASELINE == FALSE,])), c(nrow(patient_outcome_lesion[patient_outcome_lesion$HAS_SC_LESION_BASELINE == TRUE,]), nrow(patient_outcome_lesion[patient_outcome_lesion$HAS_SC_LESION_BASELINE == TRUE,])))
 ```
 
 **Table with characteristics for patients with/without CDP.**
 
 ```{r table-cdp}
-patient_outcome_lesion[!duplicated(patient_outcome_lesion$PATIENT_ID),] %>% tbl_summary(by=outcome, include=c("GENDER", "AGE_AT_BASELINE", "FIRST_SC_T2_LESION", "FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT", "FIRST_EDSS_EDSS", "FIRST_SYMPTOM_SUPRATENTORIAL", "FIRST_SYMPTOM_OPTIC_PATHWAYS", "FIRST_SYMPTOM_BRAINTSTEM", "FIRST_SYMPTOM_SPINAL_CORD")) 
+patient_outcome_lesion[!duplicated(patient_outcome_lesion$PATIENT_ID),] %>% tbl_summary(by=outcome, include=c("GENDER", "AGE_AT_BASELINE", "FIRST_SC_T2_LESION", "FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT", "FIRST_EDSS_EDSS", "FIRST_SYMPTOM_SUPRATENTORIAL", "FIRST_SYMPTOM_OPTIC_PATHWAYS", "FIRST_SYMPTOM_BRAINTSTEM", "FIRST_SYMPTOM_SPINAL_CORD")) # , "FIRST_SC_CENTER_CODE"
 ```
 
 ```{r cdp-kaplan-multi}
@@ -708,6 +717,8 @@ cdp_kaplan_multi <- survfit2(Surv(start / 365.25, end / 365.25, outcome) ~ HAS_M
   ggsurvfit(linewidth = 1.5, type="cumhaz") +
   add_confidence_interval() +
   add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 1.5) +
   labs(title = "Cumhaz for confirmed disability progression", subtitle = "stratified by 0-1 vs >1 SC lesions") +
@@ -729,6 +740,8 @@ cdp_kaplan_di <- survfit2(Surv(start / 365.25, end / 365.25, outcome) ~ HAS_SC_L
   ggsurvfit(linewidth = 1.5, type="cumhaz") +
   add_confidence_interval() +
   add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 1.5) +
   labs(title = "Cumhaz for confirmed disability progression", subtitle = "stratified by presence vs absence of SC lesions") +
@@ -745,13 +758,27 @@ ggsave("cdp_kaplan_di.png", plot = cdp_kaplan_di, width = 6, height = 7, dpi = 3
 cdp_kaplan_di
 ```
 
+```{r cdp-kaplan-cat}
+p <- survfit2(Surv(start, end, outcome) ~ factor(FIRST_SC_T2_LESIONCAT), data = confirmed_progression_event_table) |>
+  ggsurvfit(linewidth = 1, type="cumhaz") +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  ylim(0,1.5) +
+  labs(title = "Cumhaz for confirmed disability progression", subtitle = "stratified by categories of SC lesion number")
+
+p
+```
+
 ```{r cdp-survival, include=FALSE}
 # With SC lesions as numerical variable
 surv_dis <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS, data=confirmed_progression_event_table, id=PATIENT_ID) #
 summary(surv_dis)
 
 # With SC lesions as numerical variable
-surv_dis_di <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE_LAB + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS, data=confirmed_progression_event_table, id=PATIENT_ID) #
+surv_dis_di <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE_LAB + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS, data=confirmed_progression_event_table, id=PATIENT_ID) #   #FIRST_SC_LESION_CAT
 summary(surv_dis_di)
 ```
 
@@ -785,6 +812,7 @@ ggarrange(plotlist = p, ncol = 1, nrow = length(p))
 ## Add treament as time-varying covariate
 
 ```{r treatmentlink}
+# BIO_EFFECTIVENESS = list("ALE" = 5 * 365, "OCR" = 0.5*365, "RTX" = 0.5*365, "CLA" = 96 * 7, "NAT" = 60, "OFA" = 0.5 * 365, "MIT" = 0.5 * 365) 
 
 # Merge treatment table with CDP event table
 df_incl_treatment = df_treatment_select[df_treatment_select$EXCLUDED == FALSE & df_treatment_select$TREATMENT != "PRED",]
@@ -824,9 +852,7 @@ df_events_treatments_fused <- df_events_treatments %>%
   group_by(PATIENT_ID, DATE_OF_VISIT, TREATMENT) %>%
   arrange(START_DATE, .by_group = TRUE) %>%
   mutate(
-    # Check if there is overlap of same treatment entries when corrected for biological effectiveness
     overlap = (lead(START_DATE) < CORRECTED_END_DATE),
-    # If so, correct end date
     CORRECTED_END_DATE = if_else(overlap, lead(CORRECTED_END_DATE), CORRECTED_END_DATE, CORRECTED_END_DATE),
     REMOVE = if_else(lag(overlap), TRUE, FALSE, FALSE)
   ) %>% filter(!REMOVE) %>% ungroup()
@@ -840,9 +866,9 @@ df_events_treatments_fused <- df_events_treatments_fused %>% group_by(PATIENT_ID
   CUM_IDMT_INT = ifelse(TREATMENT_CLASS == 2 & START_DATE < DATE_OF_VISIT & CORRECTED_END_DATE > pmax(LAG_DATE_OF_VISIT, FIRST_EDSS_DATE_OF_VISIT, na.rm=TRUE), pmin(DATE_OF_VISIT, CORRECTED_END_DATE, na.rm=TRUE) - pmax((FIRST_EDSS_DATE_OF_VISIT + start), START_DATE), 0),
   CUM_HDMT_INT = ifelse(TREATMENT_CLASS == 3 & START_DATE < DATE_OF_VISIT & CORRECTED_END_DATE > pmax(LAG_DATE_OF_VISIT, FIRST_EDSS_DATE_OF_VISIT, na.rm=TRUE), pmin(DATE_OF_VISIT, CORRECTED_END_DATE, na.rm=TRUE) - pmax((FIRST_EDSS_DATE_OF_VISIT + start), START_DATE), 0),
 ) %>% mutate(
-  CUM_LDMT_INT = pmax(CUM_LDMT_INT, 0),
-  CUM_IDMT_INT = pmax(CUM_IDMT_INT, 0),
-  CUM_HDMT_INT = pmax(CUM_HDMT_INT, 0)
+  CUM_LDMT_INT = pmax(CUM_LDMT_INT, 0, na.rm=TRUE),
+  CUM_IDMT_INT = pmax(CUM_IDMT_INT, 0, na.rm=TRUE),
+  CUM_HDMT_INT = pmax(CUM_HDMT_INT, 0, na.rm=TRUE)
 )
 
 # CODE FOR DATATABLE INSPECTION
@@ -861,13 +887,27 @@ treatment_time <- df_events_treatments_fused %>%
 
 
 ```{r treatment-summarise}
-df_events_treatments_collapsed <- df_events_treatments_fused %>% dplyr::select(PATIENT_ID, DATE_OF_VISIT, EDSS, start, end, outcome, PIRA, AGE_AT_BASELINE, GENDER, FIRST_SC_T2_LESION, FIRST_SC_T2_LESIONCAT, HAS_SC_LESION_BASELINE, HAS_MULTI_SC_LESION_BASELINE, HAS_MULTI_SC_LESION_BASELINE_LAB, HAS_SC_LESION_BASELINE_LAB, FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT, FIRST_EDSS_EDSS, FIRST_EDSS_DATE_OF_VISIT, LAST_VISIT_DATE, relapse_dates, time_since_relapse, confirm_date, TREATMENT, TREATMENT_CLASS, CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT) %>% group_by(PATIENT_ID, DATE_OF_VISIT) %>% summarise(
+df_events_treatments_fused$CENTER_CODE = df_events_treatments_fused$FIRST_SC_CENTER_CODE
+df_events_treatments_collapsed <- df_events_treatments_fused %>%
+  dplyr::select(PATIENT_ID, DATE_OF_VISIT, EDSS, start, end, outcome, PIRA,
+                AGE_AT_BASELINE, GENDER, SC_MRI_FIRST_DATE, FIRST_SC_T2_LESION, FIRST_SC_T2_LESIONCAT,
+                HAS_SC_LESION_BASELINE, HAS_MULTI_SC_LESION_BASELINE,
+                HAS_MULTI_SC_LESION_BASELINE_LAB, HAS_SC_LESION_BASELINE_LAB,
+                FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT, FIRST_EDSS_EDSS,
+                FIRST_EDSS_DATE_OF_VISIT, LAST_VISIT_DATE,
+                time_since_relapse, confirm_date, TREATMENT, TREATMENT_CLASS,
+                CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT, CENTER_CODE) %>%
+  dplyr::group_by(PATIENT_ID, DATE_OF_VISIT) %>%
+  dplyr::summarise(
+    across(c(CUM_LDMT, CUM_IDMT, CUM_HDMT), ~ sum(.x, na.rm = FALSE) / 365.25),
+    across(c(CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT), ~ max(.x, na.rm = FALSE) / 365.25),
+    across(
+      .cols = !c(CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT, TREATMENT),
+      .fns = ~ dplyr::first(.x)
+    ),
     TREATMENT_COLLECTED = paste(TREATMENT, collapse = "; "),
-  across(c(CUM_LDMT, CUM_IDMT, CUM_HDMT), ~ sum(.x, na.rm=FALSE) / 365.25),
-  across(-c(CUM_LDMT, CUM_IDMT, CUM_HDMT, CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT), ~ dplyr::first(.x)),
-  across(c(CUM_LDMT_INT, CUM_IDMT_INT, CUM_HDMT_INT), ~ max(.x, na.rm=FALSE) / 365.25),
-  .groups = "drop"
-)
+    .groups = "drop"
+  )
 
 df_events_treatments_collapsed = df_events_treatments_collapsed %>% mutate(
   PROPORTION_CUM_LDMT = CUM_LDMT / ((end - start)/365.25),
@@ -890,14 +930,16 @@ treatment_summary$PROP_HDMT = treatment_summary$CUM_HDMT / (treatment_summary$en
 ```
 
 ```{r cdptreat-survival}
-surv_treat <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_events_treatments_collapsed, id=PATIENT_ID) #
+
+surv_treat <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_events_treatments_collapsed, id=PATIENT_ID) #
 summary(surv_treat)
 
-surv_treat_di <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_events_treatments_collapsed, id=PATIENT_ID) #
+surv_treat_di <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_events_treatments_collapsed, id=PATIENT_ID) #
 summary(surv_treat_di)
 
-surv_treat_multi <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_events_treatments_collapsed, id=PATIENT_ID) #
+surv_treat_multi <- coxph(Surv(start, end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_events_treatments_collapsed, id=PATIENT_ID) #
 summary(surv_treat_multi)
+
 ```
 
 ```{r forest-cdptreat}
@@ -948,27 +990,50 @@ escalation_event_table <- escalation_event_table %>% arrange(PATIENT_ID, START_D
     .default = 0
   )
 ) %>% mutate(
+  CORRECTED_START_DATE = case_when(
+    START_DATE < SC_MRI_FIRST_DATE ~ SC_MRI_FIRST_DATE,
+    .default = START_DATE
+  )
+) %>% mutate(
   CORRECTED_END_DATE = case_when(
     CORRECTED_END_DATE > LAST_VISIT_DATE ~ LAST_VISIT_DATE,
     .default = CORRECTED_END_DATE
   ),
   end = case_when(
-    is.na(TREATMENT) ~ LAST_VISIT_DATE - MSCOURSE_1_DATE,
-    .default = START_DATE - MSCOURSE_1_DATE
+    is.na(TREATMENT) ~ LAST_VISIT_DATE - SC_MRI_FIRST_DATE,
+    !(lag(TREATMENT_CLASS) < TREATMENT_CLASS) ~ LAST_VISIT_DATE - SC_MRI_FIRST_DATE,
+    .default = CORRECTED_START_DATE - SC_MRI_FIRST_DATE
   ),
-  outcome = if_else(lag(TREATMENT_CLASS) < TREATMENT_CLASS, 1, 0),
   FIRST_TREATMENT_CLASS = dplyr::first(TREATMENT_CLASS),
   FIRST_TREATMENT_CLASS_2Y = dplyr::first(TREATMENT_CLASS[end < 2*365.25]),
+)
+escalation_event_table_prim = escalation_event_table %>% mutate(
+    outcome = if_else((lag(TREATMENT_CLASS) < TREATMENT_CLASS) & end > 0, 1, 0),
 ) %>% ungroup()
-escalation_event_table[is.na(escalation_event_table$outcome), "outcome"] = 0 
-escalation_event_table[is.na(escalation_event_table$FIRST_TREATMENT_CLASS_2Y), "FIRST_TREATMENT_CLASS_2Y"] = 0 
+escalation_event_table_prim[is.na(escalation_event_table_prim$outcome), "outcome"] = 0 
+escalation_event_table_prim[is.na(escalation_event_table_prim$FIRST_TREATMENT_CLASS_2Y), "FIRST_TREATMENT_CLASS_2Y"] = 0 
+
+escalation_event_table_sens = escalation_event_table %>%
+#  mutate(
+#    outcome = if_else(((lag(TREATMENT_CLASS) < TREATMENT_CLASS) |  (lag(TREATMENT_CLASS) == 3 & #TREATMENT_CLASS == 3 & lag(TREATMENT) != TREATMENT)) & end > 0, 1, 0),
+#) %>%
+mutate(
+    outcome = if_else(((lag(TREATMENT_CLASS) < TREATMENT_CLASS)) & end > 0, 1, 0),
+) %>%
+  ungroup()
+escalation_event_table_sens[is.na(escalation_event_table_sens$outcome), "outcome"] = 0 
 
 # CODE FOR DATATABLE INSPECTION
 # head(escalation_event_table[, c("PATIENT_ID", "FIRST_EDSS_DATE_OF_VISIT", "START_DATE", "end", "outcome", "TREATMENT", "FIRST_TREATMENT_CLASS")], 100)  
 ```
 
 ```{r escalation-event-table-collapse}
-escalation_event_table_collapsed = escalation_event_table %>% group_by(PATIENT_ID) %>%
+escalation_event_table_collapsed = escalation_event_table_prim %>% group_by(PATIENT_ID) %>%
+  arrange(desc(outcome), end) %>%
+  slice_head(n = 1) %>%
+  ungroup()
+
+escalation_event_table_collapsed_sens = escalation_event_table_sens %>% group_by(PATIENT_ID) %>%
   arrange(desc(outcome), end) %>%
   slice_head(n = 1) %>%
   ungroup()
@@ -988,13 +1053,24 @@ prop.table(tbl, margin = 1) * 100
 ```
 
 ```{r escalation-cox}
-surv_escalation <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS, data=escalation_event_table_collapsed, id=PATIENT_ID)
+surv_escalation <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + strata(FIRST_SC_CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=escalation_event_table_collapsed, id=PATIENT_ID)
 summary(surv_escalation)
 
-surv_escalation_di <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS, data=escalation_event_table_collapsed, id=PATIENT_ID)
+surv_escalation_di <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + strata(FIRST_SC_CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=escalation_event_table_collapsed, id=PATIENT_ID)
 summary(surv_escalation_di)
 
-surv_escalation_multi <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS, data=escalation_event_table_collapsed, id=PATIENT_ID)
+surv_escalation_multi <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + strata(FIRST_SC_CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=escalation_event_table_collapsed, id=PATIENT_ID)
+summary(surv_escalation_multi)
+```
+
+```{r escalation-cox-sens}
+surv_escalation <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + strata(FIRST_SC_CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=escalation_event_table_collapsed_sens, id=PATIENT_ID)
+summary(surv_escalation)
+
+surv_escalation_di <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + strata(FIRST_SC_CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=escalation_event_table_collapsed_sens, id=PATIENT_ID)
+summary(surv_escalation_di)
+
+surv_escalation_multi <- coxph(Surv(end, outcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + strata(FIRST_SC_CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=escalation_event_table_collapsed_sens, id=PATIENT_ID)
 summary(surv_escalation_multi)
 ```
 
@@ -1060,6 +1136,82 @@ escalation_kaplan_multi <- survfit2(Surv(end / 365.25, outcome) ~ HAS_MULTI_SC_L
 
 ggsave("escalation_kaplan_multi.png", plot = escalation_kaplan_multi, width = 6, height = 7, dpi = 300)
 escalation_kaplan_multi
+```
+
+```{r escalation-kaplan-cat}
+p <- survfit2(Surv(end, outcome) ~ FIRST_SC_T2_LESIONCAT, data = escalation_event_table_collapsed) |>
+  ggsurvfit(linewidth = 1) +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  labs(title = "Survival for treatment escalation", subtitle = "stratified by category of SC lesions")
+
+p
+```
+
+*Survival plots - with within treatment class switch*
+
+```{r escalation-kaplan-di-sens}
+escalation_kaplan_di <- survfit2(Surv(end / 365.25, outcome) ~ HAS_SC_LESION_BASELINE_LAB, data = escalation_event_table_collapsed_sens) |>
+  ggsurvfit(linewidth = 1.5) +
+  add_confidence_interval() +
+  add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
+  add_risktable_strata_symbol(symbol = "\U25CF", size = 12) +
+  scale_ggsurvfit() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
+    xlim(0, 15) +
+  labs(title = "Survival for treatment escalation", subtitle = "stratified by presence vs absence of SC lesions") +
+      theme_classic2(base_size=12, base_family = "Arial") +
+  scale_color_manual(values=plot_colors)+
+  scale_fill_manual(values=plot_colors) +
+  labs(
+    x = "Years",
+    y = "Survival for treatment escalation"
+  ) +
+  theme(legend.position = "top", legend.direction = "horizontal")
+
+ggsave("escalation_kaplan_di_sens.png", plot = escalation_kaplan_di, width = 6, height = 7, dpi = 300)
+escalation_kaplan_di
+```
+
+```{r escalation-kaplan-multi-sens}
+escalation_kaplan_multi <- survfit2(Surv(end / 365.25, outcome) ~ HAS_MULTI_SC_LESION_BASELINE_LAB, data = escalation_event_table_collapsed_sens) |>
+  ggsurvfit(linewidth = 1.5) +
+  add_confidence_interval() +
+  add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
+  add_risktable_strata_symbol(symbol = "\U25CF", size = 12) +
+  scale_ggsurvfit() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
+    xlim(0, 15) +
+  labs(title = "Survival for treatment escalation", subtitle = "stratified by presence vs absence of SC lesions") +
+      theme_classic2(base_size=12, base_family = "Arial") +
+  scale_color_manual(values=plot_colors)+
+  scale_fill_manual(values=plot_colors) +
+  labs(
+    x = "Years",
+    y = "Survival for treatment escalation"
+  ) +
+  theme(legend.position = "top", legend.direction = "horizontal")
+
+ggsave("escalation_kaplan_multi_sens.png", plot = escalation_kaplan_multi, width = 6, height = 7, dpi = 300)
+escalation_kaplan_multi
+```
+
+```{r escalation-kaplan-cat-sens}
+p <- survfit2(Surv(end, outcome) ~ FIRST_SC_T2_LESIONCAT, data = escalation_event_table_collapsed_sens) |>
+  ggsurvfit(linewidth = 1) +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  labs(title = "Survival for treatment escalation", subtitle = "stratified by category of SC lesions")
+
+p
 ```
 
 ## Patient tables
@@ -1177,6 +1329,7 @@ summary(surv_pira_di)
 
 surv_pira_multi <- coxph(Surv(start, end, PIRA) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_events_treatments_collapsed, id=PATIENT_ID) #
 summary(surv_pira_multi)
+
 ```
 
 *Forest plots*
@@ -1199,6 +1352,8 @@ pira_kaplan_multi <- survfit2(Surv(start / 365.25, end / 365.25, PIRA) ~ HAS_MUL
   ggsurvfit(linewidth = 1.5, type="cumhaz") +
   add_confidence_interval() +
   add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 1) +
   labs(title = "Cumhaz for PIRA", subtitle = "stratified by 0-1 vs >1 SC lesions") +
@@ -1220,6 +1375,8 @@ pira_kaplan_di <- survfit2(Surv(start / 365.25, end / 365.25, PIRA) ~ HAS_SC_LES
   ggsurvfit(linewidth = 1.5, type="cumhaz") +
   add_confidence_interval() +
   add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 1) +
   labs(title = "Cumhaz for PIRA", subtitle = "stratified by presence vs absence of SC lesions") +
@@ -1236,6 +1393,20 @@ ggsave("pira_kaplan_di.png", plot = pira_kaplan_di, width = 6, height = 7, dpi =
 pira_kaplan_di
 ```
 
+```{r pira-kaplan-cat}
+p <- survfit2(Surv(start, end, PIRA) ~ factor(FIRST_SC_T2_LESIONCAT), data = confirmed_progression_event_table) |>
+  ggsurvfit(linewidth = 1, type="cumhaz") +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  ylim(0,1) +
+  labs(title = "Cumhaz for PIRA", subtitle = "stratified by categories of SC lesion number")
+
+p
+```
+
 ## Outcome: RAW
 
 ```{r}
@@ -1248,6 +1419,7 @@ summary(surv_raw_di)
 
 surv_raw_multi <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + FIRST_EDSS_EDSS + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_events_treatments_collapsed, id=PATIENT_ID) #
 summary(surv_raw_multi)
+
 ```
 
 *Forest plots*
@@ -1264,19 +1436,20 @@ forest_plot(surv_raw_di, "Predictor: SC lesions (0 vs >0), outcome: raw")
 forest_plot(surv_raw_multi, "Predictor: SC lesions (0-1 vs >1), outcome: raw")
 ```
 
+
 # MSoutcomes-package
 
 ## Outcome: CDP
 
 ```{r}
-
+# df_events_treatments_collapsed
 library(MSoutcomes)
 lookup <- c(ID = "PATIENT_ID", dateEDSS = "DATE_OF_VISIT", daysPostRelapse = "time_since_relapse", bEDSS = "FIRST_EDSS_EDSS", base.date = "FIRST_EDSS_DATE_OF_VISIT")
 df_msoutcomes = rename(df_events_treatments_collapsed, all_of(lookup))
 df_msoutcomes$daysPostRelapse = df_msoutcomes$daysPostRelapse*-1
-
+#df_msoutcomes[is.na(df_msoutcomes$daysPostRelapse) | df_msoutcomes$daysPostRelapse < 0, "daysPostRelapse"] = NA
 df_cdeseq = CDW(df_msoutcomes, mconf = CDP_INTERVAL, tRelapse = 30, sustained=FALSE)
-
+#df_cdeseq = CDEseq(df_msoutcomes, mconf = 180, tRelapse = 30)
 df_cdp = df_cdeseq #[[1]]
 df_cdp$msoutcome = 1
 df_msoutcome_cdeseq = left_join(df_msoutcomes, df_cdp, by=c("ID", "dateEDSS"))
@@ -1286,14 +1459,15 @@ df_msoutcome_cdeseq = df_msoutcome_cdeseq[!duplicated(df_msoutcome_cdeseq[c("ID"
 ```
 
 ```{r}
-msoutcome_surv_treat <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_cdeseq, id=ID) #
+msoutcome_surv_treat <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_cdeseq, id=ID) #
 summary(msoutcome_surv_treat)
 
-msoutcome_surv_treatsurv_treat_di <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_cdeseq, id=ID) #
+msoutcome_surv_treatsurv_treat_di <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_cdeseq, id=ID) #
 summary(msoutcome_surv_treatsurv_treat_di)
 
-msoutcome_surv_treatsurv_treat_multi <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_cdeseq, id=ID) #
+msoutcome_surv_treatsurv_treat_multi <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_cdeseq, id=ID) #
 summary(msoutcome_surv_treatsurv_treat_multi)
+
 ```
 
 ```{r msoutcome-forest-cdp}
@@ -1314,6 +1488,8 @@ msoutcome_cdp_kaplan_multi <- survfit2(Surv(start / 365.25, end / 365.25, msoutc
   add_confidence_interval() +
   add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
   add_risktable_strata_symbol(symbol = "\U25CF", size = 12) +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 1.5) +
   labs(title = "Cumhaz for confirmed disability progression", subtitle = "stratified by 0-1 vs >1 SC lesions") +
@@ -1336,6 +1512,8 @@ msoutcome_cdp_kaplan_di <- survfit2(Surv(start / 365.25, end / 365.25, msoutcome
   add_confidence_interval() +
   add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
   add_risktable_strata_symbol(symbol = "\U25CF", size = 12) +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  #scale_ggsurvfit() +
     xlim(0, 15) +
   ylim(0, 1.5) +
   labs(title = "Cumhaz for confirmed disability progression", subtitle = "stratified by presence vs absence of SC lesions") +
@@ -1352,6 +1530,21 @@ ggsave("msoutcome_cdp_kaplan_di.png", plot = msoutcome_cdp_kaplan_di, width = 6,
 msoutcome_cdp_kaplan_di
 ```
 
+```{r msoutcome-cdp-kaplan-cat}
+p <- survfit2(Surv(start, end, msoutcome) ~ factor(FIRST_SC_T2_LESIONCAT), data = df_msoutcome_cdeseq) |>
+  ggsurvfit(linewidth = 1, type="cumhaz") +
+  add_confidence_interval() +
+  add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=3, theme=theme_risktable_default(axis.text.y.size = 14, plot.title.size = 9)) +
+  add_risktable_strata_symbol(symbol = "\U25CF", size = 14) +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  ylim(0,1.5) +
+  labs(title = "Cumhaz for confirmed disability progression", subtitle = "stratified by categories of SC lesion number")
+
+p
+```
+
 ## Outcome: PIRA
 
 ```{r}
@@ -1365,13 +1558,13 @@ df_msoutcome_pira = df_msoutcome_pira[!duplicated(df_msoutcome_pira[c("ID", "dat
 
 ```{r}
 
-msoutcome_surv_pira <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_pira, id=ID) #
+msoutcome_surv_pira <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_pira, id=ID) #
 summary(msoutcome_surv_pira)
 
-msoutcome_surv_pira_di <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_pira, id=ID) #
+msoutcome_surv_pira_di <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_pira, id=ID) #
 summary(msoutcome_surv_pira_di)
 
-msoutcome_surv_pira_multi <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_pira, id=ID) #
+msoutcome_surv_pira_multi <- coxph(Surv(start, end, msoutcome) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_pira, id=ID) #
 summary(msoutcome_surv_pira_multi)
 
 ```
@@ -1435,6 +1628,20 @@ ggsave("msoutcome_pira_kaplan_di.png", plot = msoutcome_pira_kaplan_di, width = 
 msoutcome_pira_kaplan_di
 ```
 
+```{r msoutcome-pira-kaplan-cat}
+p <- survfit2(Surv(start, end, msoutcome) ~ factor(FIRST_SC_T2_LESIONCAT), data = df_msoutcome_pira) |>
+  ggsurvfit(linewidth = 1, type="cumhaz") +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  ylim(0,1) +
+  labs(title = "Cumhaz for PIRA", subtitle = "stratified by categories of SC lesion number")
+
+p
+```
+
 ## Outcome: RAW
 
 ```{r}
@@ -1444,14 +1651,15 @@ df_msoutcome_pira$raw = (!df_msoutcome_pira$msoutcome & df_msoutcome_pira$cdp)
 
 ```{r}
 
-msoutcome_surv_raw <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_pira, id=ID) #
+msoutcome_surv_raw <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_pira, id=ID) #
 summary(msoutcome_surv_raw)
 
-msoutcome_surv_raw_di <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_pira, id=ID) #
+msoutcome_surv_raw_di <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_pira, id=ID) #
 summary(msoutcome_surv_raw_di)
 
-msoutcome_surv_raw_multi <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT, data=df_msoutcome_pira, id=ID) #
+msoutcome_surv_raw_multi <- coxph(Surv(start, end, raw) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS.x + PROPORTION_CUM_LDMT_INT + PROPORTION_CUM_IDMT_INT + PROPORTION_CUM_HDMT_INT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_msoutcome_pira, id=ID) #
 summary(msoutcome_surv_raw_multi)
+
 ```
 ```{r msoutcome-forest-raw}
 forest_plot(msoutcome_surv_raw, "Predictor: SC lesions (continuous), outcome: raw")
@@ -1513,9 +1721,24 @@ ggsave("msoutcome_raw_kaplan_di.png", plot = msoutcome_raw_kaplan_di, width = 6,
 msoutcome_raw_kaplan_di
 ```
 
+```{r msoutcome-raw-kaplan-cat}
+p <- survfit2(Surv(start, end, raw) ~ factor(FIRST_SC_T2_LESIONCAT), data = df_msoutcome_pira) |>
+  ggsurvfit(linewidth = 1, type="cumhaz") +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3650) +
+  ylim(0,1) +
+  labs(title = "Cumhaz for RAW", subtitle = "stratified by categories of SC lesion number")
+
+p
+```
 
 ## Outcome: SPMS conversion
-
+```{r spmsfix, include=FALSE}
+source("spmsfix.R", local = knitr::knit_global())
+```
 ```{r}
 df_msoutcomes$dateBlineVisit = df_msoutcomes$base.date
 df_msoutcomes$postRelapseSig = FALSE
@@ -1527,19 +1750,20 @@ df_spms_fin <-  df_spms_end %>% filter(dateEDSS == LAST_VISIT_DATE | dateEDSS ==
 df_spms_fin <- filter(df_spms_fin, SPMS==max(SPMS), .by=ID)
 ```
 ```{r}
-table(df_spms_fin$SPMS)
+table(df_spms_fin$SPMS) # mean follow-up 6.8 years
 ```
 ```{r}
 df_spms_fin_t <- left_join(df_spms_fin, treatment_summary[,c("PATIENT_ID", "CUM_LDMT", "CUM_IDMT", "CUM_HDMT", "PROP_LDMT", "PROP_IDMT", "PROP_HDMT")], by = c("ID" = "PATIENT_ID"))
 
-msoutcome_surv_spms <- coxph(Surv(end, SPMS) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS + PROP_LDMT + PROP_IDMT + PROP_HDMT, data=df_spms_fin_t, id=ID) #
+msoutcome_surv_spms <- coxph(Surv(end, SPMS) ~ AGE_AT_BASELINE + GENDER + FIRST_SC_T2_LESION + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS + PROP_LDMT + PROP_IDMT + PROP_HDMT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_spms_fin_t, id=ID) #
 summary(msoutcome_surv_spms)
 
-msoutcome_surv_spms_di <- coxph(Surv(end, SPMS) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS + PROP_LDMT + PROP_IDMT + PROP_HDMT, data=df_spms_fin_t, id=ID) #
+msoutcome_surv_spms_di <- coxph(Surv(end, SPMS) ~ AGE_AT_BASELINE + GENDER + HAS_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS + PROP_LDMT + PROP_IDMT + PROP_HDMT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_spms_fin_t, id=ID) #
 summary(msoutcome_surv_spms_di)
 
-msoutcome_surv_spms_multi <- coxph(Surv(end, SPMS) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS + PROP_LDMT + PROP_IDMT + PROP_HDMT, data=df_spms_fin_t, id=ID) #
+msoutcome_surv_spms_multi <- coxph(Surv(end, SPMS) ~ AGE_AT_BASELINE + GENDER + HAS_MULTI_SC_LESION_BASELINE + factor(FIRST_BRAIN_BRAIN_MRI_T2_LESIONCAT) + bEDSS + PROP_LDMT + PROP_IDMT + PROP_HDMT + strata(CENTER_CODE) + ns(as.numeric(format(SC_MRI_FIRST_DATE, "%Y")),3, knots=c(2004, 2018)), data=df_spms_fin_t, id=ID) #
 summary(msoutcome_surv_spms_multi)
+
 ```
 ```{r msoutcome-forest-spms}
 forest_plot(msoutcome_surv_spms, "Predictor: SC lesions (continuous), outcome: SPMS")
@@ -1552,6 +1776,7 @@ forest_plot(msoutcome_surv_spms_di, "Predictor: SC lesions (0 vs >0), outcome: S
 ```{r msoutcome-forest-spms-multi}
 forest_plot(msoutcome_surv_spms_multi, "Predictor: SC lesions (0-1 vs >1), outcome: SPMS")
 ```
+
 
 ```{r msoutcome-spms-kaplan-multi}
 msoutcome_spms_kaplan_multi <- survfit2(Surv(end / 365.25, SPMS) ~ HAS_MULTI_SC_LESION_BASELINE_LAB, data = df_spms_fin_t) |>
@@ -1578,7 +1803,7 @@ msoutcome_spms_kaplan_multi
 ```
 
 ```{r msoutcome-spms-kaplan-di}
-msoutcome_spms_kaplan_di <- survfit2(Surv(end / 365.25, raw) ~ HAS_SC_LESION_BASELINE_LAB, data = df_spms_fin) |>
+msoutcome_spms_kaplan_di <- survfit2(Surv(end / 365.25, SPMS) ~ HAS_SC_LESION_BASELINE_LAB, data = df_spms_fin) |>
   ggsurvfit(linewidth = 1.5, type="cumhaz") +
   add_confidence_interval() +
   add_risktable(risktable_group = "risktable_stats", stats_label=c("Number at risk", "Cumulative number of events"), size=2.55, theme=theme_risktable_default(axis.text.y.size = 12, plot.title.size = 7)) +
@@ -1601,6 +1826,19 @@ ggsave("msoutcome_spms_kaplan_di.png", plot = msoutcome_spms_kaplan_di, width = 
 msoutcome_spms_kaplan_di
 ```
 
+```{r msoutcome-spms-kaplan-cat}
+p <- survfit2(Surv(start, end, SPMS) ~ factor(FIRST_SC_T2_LESIONCAT), data = df_spms_fin_t) |>
+  ggsurvfit(linewidth = 1, type="cumhaz") +
+  add_confidence_interval() +
+  add_risktable() +
+  # add_quantile(y_value = 0.6, color = "gray50", linewidth = 0.75) +
+  scale_ggsurvfit() +
+    xlim(0,3653*1.5) +
+  ylim(0,2) +
+  labs(title = "Cumhaz for SPMS", subtitle = "stratified by categories of SC lesion number")
+
+p
+```
 # Combined plot
 
 ```{r combined-plot}
@@ -1721,7 +1959,6 @@ b2_g <- arrangeGrob(sub_2, left = y2.grob)
 ggsave("cowplot_2.png", plot = ggarrange(ggarrange(legend_di, legend_multi, ncol=2), b_g, b2_g, ncol=1, heights=c(.1,2,1)) + bgcolor("white") , width = 6.8, height = 8.5, dpi = 300, units="in")
 
 ```
-
 # Duo plots for relapse/SPMS/therapy
 
 ```{r duo-relapse}
@@ -1778,7 +2015,7 @@ p_val = summary(surv_escalation_multi)$coefficients["HAS_MULTI_SC_LESION_BASELIN
 multi_escalation <- escalation_kaplan_multi + theme(plot.title   = element_blank(), plot.subtitle = element_blank(), plot.caption  = element_blank(), axis.title.y = element_blank(), axis.title.x = element_text(size=8), legend.position = "none") + annotate(y = Inf, x = 0.25, hjust=0, vjust=1, geom="richtext", label = sprintf("<b>HR %.2f</b> (95%% CI %.2f, %.2f)\n%s", coef, ci95lb, ci95ub,format_pval_plot(p_val)), size=3, hjust = 0)
 
 a <- cowplot::plot_grid(legend_di, legend_multi, ggsurvfit_build(di_escalation), ggsurvfit_build(multi_escalation), ncol = 2, rel_heights = c(.1, 1))
-
+a
 ggsave("duo_escalation.png", plot = a + bgcolor('white'), width = 6.8, height = 4.2, dpi = 300, units="in")
 ```
 
